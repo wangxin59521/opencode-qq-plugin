@@ -29,4 +29,8 @@ Requirements: Node.js 22+, OpenCode desktop/CLI running locally. Uses the offici
 
 Configuration: copy `config.example.json` to `config.json` (ignored by git) or use `npm run setup`. Environment variable overrides are documented in `README.md`.
 
+If this project helps you, feel free to buy the author a coffee:
+
+<img src="assets/donation.jpg" alt="WeChat donation QR code" width="240" />
+
 License: MIT

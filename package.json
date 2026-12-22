@@ -28,6 +28,7 @@
   "files": [
     "src",
     "scripts",
+    "assets",
     "config.example.json",
     "start.cmd",
     "watchdog.ps1",

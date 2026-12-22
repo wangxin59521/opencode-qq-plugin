@@ -323,6 +323,12 @@ start.cmd       Windows 双击启动
 2. 修改后运行 `npm test`
 3. 确认删除或脱敏所有本地配置 / 日志，再提交 PR
 
+## 支持作者
+
+如果这个项目对你有帮助，欢迎请作者喝杯咖啡 ☕
+
+<img src="assets/donation.jpg" alt="微信赞赏码" width="260" />
+
 ## 许可证
 
 [MIT](LICENSE)
