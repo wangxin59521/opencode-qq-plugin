@@ -1,0 +1,37 @@
+{
+  "channel": "qqbot",
+  "opencode": {
+    "baseUrl": "",
+    "cliPath": "",
+    "username": "opencode",
+    "password": ""
+  },
+  "qqbot": {
+    "appId": "",
+    "clientSecret": "",
+    "allowOpenids": [],
+    "apiBase": "",
+    "markdown": true,
+    "htmlFile": true,
+    "fileThreshold": 1200
+  },
+  "onebot": {
+    "url": "ws://127.0.0.1:3001",
+    "accessToken": ""
+  },
+  "allowUsers": [],
+  "allowGroups": [],
+  "plainTextAsPrompt": true,
+  "notify": {
+    "maxChars": 1200,
+    "started": true,
+    "success": true,
+    "failed": true,
+    "permission": true,
+    "toolFailed": false,
+    "subagents": false,
+    "files": "request",
+    "fileExtensions": [".html", ".pdf", ".docx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"],
+    "fileMaxBytes": 4194304
+  }
+}

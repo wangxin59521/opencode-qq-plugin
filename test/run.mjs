@@ -1,0 +1,279 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { Bot } from "../src/bot.js"
+
+const checks = []
+const check = (name, ok) => checks.push([name, Boolean(ok)])
+
+function makeBot({ oc, qq, cfg, fileStatePath }) {
+  const bot = new Bot({ oc, qq, cfg, log: () => {} })
+  bot.fileStatePath = fileStatePath
+  bot.fileState = new Map()
+  return bot
+}
+
+function baseCfg(overrides = {}) {
+  return {
+    channel: "qqbot",
+    allowTargets: ["OPENID"],
+    notify: {
+      maxChars: 1200,
+      started: true,
+      success: true,
+      failed: true,
+      permission: true,
+      toolFailed: false,
+      subagents: false,
+      files: "request",
+      fileExtensions: [".html", ".pdf", ".docx", ".ppt", ".pptx", ".png", ".jpg"],
+      fileMaxBytes: 1000,
+      ...overrides,
+    },
+  }
+}
+
+// ---------------------------------------------------------------- auto-switch
+
+{
+  const sessions = [
+    { id: "ses_active", title: "活跃会话", location: { directory: "C:/proj/a" }, time: { updated: 100 } },
+    { id: "ses_recent", title: "最近会话", location: { directory: "C:/proj/b" }, time: { updated: 300 } },
+    { id: "ses_old", title: "旧会话", location: { directory: "C:/proj/c" }, time: { updated: 50 } },
+    { id: "ses_sub", title: "子会话", parentID: "ses_old", location: { directory: "C:/proj/c" }, time: { updated: 999 } },
+  ]
+  const active = { ses_active: {} }
+  const prompts = []
+  const messages = []
+  const oc = {
+    async sessions() {
+      return sessions
+    },
+    async activeSessions() {
+      return active
+    },
+    async session(id) {
+      return sessions.find((s) => s.id === id) || null
+    },
+    async messages() {
+      return []
+    },
+    async lastAssistantText() {
+      return "done"
+    },
+    async diff() {
+      return []
+    },
+    async prompt(id, text) {
+      prompts.push({ id, text })
+    },
+  }
+  const qq = {
+    async sendPrivate(userId, text) {
+      messages.push({ userId, text })
+    },
+    async reply(event, text) {
+      messages.push({ text })
+    },
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ocq-switch-"))
+  const bot = makeBot({ oc, qq, cfg: baseCfg(), fileStatePath: path.join(tmp, "state.json") })
+
+  await bot.onEvent({ type: "session.execution.started", data: { sessionID: "ses_recent" } })
+  check("通知自动切换 current", bot.current === "ses_recent")
+  check("切换提示出现在消息里", messages.at(-1)?.text.includes("已自动切换到该会话，直接回复即可"))
+
+  await bot.onEvent({ type: "session.execution.started", data: { sessionID: "ses_recent" } })
+  check("同会话不重复提示切换", !messages.at(-1)?.text.includes("已自动切换"))
+
+  await bot.onEvent({ type: "session.execution.succeeded", data: { sessionID: "ses_old" } })
+  check("完成通知切换", bot.current === "ses_old" && messages.at(-1)?.text.includes("已自动切换到该会话"))
+
+  await bot.onEvent({
+    type: "permission.asked",
+    data: { sessionID: "ses_recent", request: { id: "r1", action: "bash", resources: ["ls"] } },
+  })
+  check("授权通知切换并带提示", bot.current === "ses_recent" && messages.at(-1)?.text.includes("已自动切换到该会话"))
+
+  bot.current = null
+  prompts.length = 0
+  const sent = await bot.say("你好")
+  check("未绑定时自动选活跃会话", prompts[0]?.id === "ses_active")
+  check("自动绑定有提示", sent.includes("已自动绑定会话") && sent.includes("活跃会话"))
+
+  delete active.ses_active
+  bot.current = null
+  prompts.length = 0
+  await bot.say("你好")
+  check("无活跃时选最近更新且排除子会话", prompts[0]?.id === "ses_recent")
+
+  bot.current = null
+  const used = await bot.use("")
+  check("/use 无参自动绑定最近更新", bot.current === "ses_recent" && used.includes("最近会话"))
+
+  bot.current = null
+  const usedKeyword = await bot.use("旧会话")
+  check("/use 关键词直接生效", bot.current === "ses_old" && usedKeyword.includes("旧会话"))
+
+  fs.rmSync(tmp, { recursive: true, force: true })
+}
+
+// ---------------------------------------------------------------- files
+
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ocq-files-"))
+  const statePath = path.join(dir, "files-state.json")
+  for (const [name, bytes] of [
+    ["a.docx", 100],
+    ["b.pdf", 100],
+    ["c.html", 100],
+    ["img.jpg", 100],
+    ["d.txt", 100],
+    ["big.png", 2000],
+  ]) {
+    fs.writeFileSync(path.join(dir, name), Buffer.alloc(bytes, 120))
+  }
+  const diff = [
+    { file: "a.docx", status: "added" },
+    { file: "b.pdf", status: "modified" },
+    { file: "c.html", status: "modified" },
+    { file: "img.jpg", status: "added" },
+    { file: "d.txt", status: "added" },
+    { file: "big.png", status: "added" },
+    { file: "gone.docx", status: "added" },
+    { file: "deleted.pdf", status: "deleted" },
+  ]
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+  const readOnlyBase64 = Buffer.from("read-only-image").toString("base64")
+  let toolMessages = []
+  const sent = []
+  const messages = []
+  const qq = {
+    async sendFile(userId, name, buffer, kind) {
+      sent.push({ userId, name, size: buffer.length, kind, content: buffer.toString("utf8") })
+    },
+    async sendPrivate(userId, text) {
+      messages.push({ userId, text })
+    },
+  }
+  const oc = {
+    async sessions() {
+      return [{ id: "ses_test", title: "test", location: { directory: dir }, time: { updated: 1 } }]
+    },
+    async activeSessions() {
+      return {}
+    },
+    async session(id) {
+      return { id, title: "test", location: { directory: dir } }
+    },
+    async diff() {
+      return diff
+    },
+    async messages() {
+      return toolMessages
+    },
+    async prompt() {
+      return {}
+    },
+  }
+  const bot = makeBot({ oc, qq, cfg: baseCfg(), fileStatePath: statePath })
+  bot.current = "ses_test"
+  const reset = () => {
+    sent.length = 0
+    messages.length = 0
+  }
+
+  reset()
+  await bot.sendSessionFiles("ses_test", { location: { directory: dir } })
+  check("没请求文件时不发送", sent.length === 0)
+
+  await bot.say("截图发给我")
+  reset()
+  await bot.sendSessionFiles("ses_test", { location: { directory: dir } })
+  check("请求后发送 4 个文件", sent.length === 4)
+  check("图片按 image 发", sent.find((s) => s.name === "img.jpg")?.kind === "image")
+  check("docx 按 file 发", sent.find((s) => s.name === "a.docx")?.kind === "file")
+  check("txt 被忽略", !sent.find((s) => s.name === "d.txt"))
+  check("超大文件未发送且有提示", !sent.find((s) => s.name === "big.png") && messages.some((m) => m.text.includes("big.png")))
+  check("生成文件清单消息", messages.some((m) => m.text.includes("生成文件（4 个）")))
+
+  reset()
+  await bot.sendSessionFiles("ses_test", { location: { directory: dir } })
+  check("无变化不重发", sent.length === 0)
+
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  fs.appendFileSync(path.join(dir, "a.docx"), "x")
+  await bot.say("继续")
+  reset()
+  await bot.sendSessionFiles("ses_test", { location: { directory: dir } })
+  check("新指令没要求则不发送", sent.length === 0)
+
+  await bot.say("把改过的文件发给我")
+  reset()
+  await bot.sendSessionFiles("ses_test", { location: { directory: dir } })
+  check("再次请求只发改过的文件", sent.length === 1 && sent[0].name === "a.docx")
+
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  fs.appendFileSync(path.join(dir, "b.pdf"), "y")
+  await bot.say("不要发给我")
+  reset()
+  await bot.sendSessionFiles("ses_test", { location: { directory: dir } })
+  check("否定句不触发发送", sent.length === 0)
+
+  toolMessages = [
+    {
+      content: [
+        {
+          type: "tool",
+          name: "execute",
+          state: { content: [{ type: "file", uri: "data:image/png;base64," + pngBase64 }], metadata: {} },
+        },
+        {
+          type: "tool",
+          name: "read",
+          state: { content: [{ type: "file", uri: "data:image/png;base64," + readOnlyBase64 }], metadata: {} },
+        },
+        {
+          type: "tool",
+          name: "shell",
+          state: {
+            content: [{ type: "text", text: `saved screenshot to ${path.join(dir, "img.jpg")}` }],
+            metadata: {},
+          },
+        },
+      ],
+    },
+  ]
+  await bot.say("截图发给我")
+  reset()
+  await bot.sendSessionFiles("ses_test", { location: { directory: dir } })
+  check("工具截图 data URI 发送", sent.some((s) => s.kind === "image" && s.name.startsWith("截图-")))
+  check("read 工具图片被忽略", !sent.find((s) => s.content === "read-only-image"))
+  check("同一图片不因路径重复发送", !sent.find((s) => s.name === "img.jpg"))
+
+  reset()
+  await bot.sendSessionFiles("ses_test", { location: { directory: dir } })
+  check("重复执行不重发截图", sent.length === 0)
+
+  const restored = new Map(Object.entries(JSON.parse(fs.readFileSync(statePath, "utf8"))))
+  const bot2 = makeBot({ oc, qq, cfg: baseCfg(), fileStatePath: statePath })
+  bot2.fileState = restored
+  bot2.current = "ses_test"
+  bot2.fileRequests.set("ses_test", true)
+  reset()
+  await bot2.sendSessionFiles("ses_test", { location: { directory: dir } })
+  check("重启后从持久化状态恢复不重发", sent.length === 0)
+
+  fs.rmSync(dir, { recursive: true, force: true })
+}
+
+// ---------------------------------------------------------------- report
+
+let failed = 0
+for (const [name, ok] of checks) {
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}`)
+  if (!ok) failed++
+}
+console.log(`\n${checks.length - failed}/${checks.length} passed`)
+process.exit(failed ? 1 : 0)

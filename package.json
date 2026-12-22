@@ -1,0 +1,50 @@
+{
+  "name": "opencode-qq-plugin",
+  "version": "1.0.0",
+  "description": "Bridge OpenCode to QQ: receive task notifications on QQ and control local OpenCode sessions remotely.",
+  "type": "module",
+  "license": "MIT",
+  "author": "opencode-qq-plugin contributors",
+  "homepage": "https://github.com/wangxin820816/opencode-qq-plugin#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wangxin820816/opencode-qq-plugin.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wangxin820816/opencode-qq-plugin/issues"
+  },
+  "keywords": [
+    "opencode",
+    "qq",
+    "qqbot",
+    "onebot",
+    "bridge",
+    "remote",
+    "notification"
+  ],
+  "bin": {
+    "opencode-qq-bridge": "./src/index.js"
+  },
+  "files": [
+    "src",
+    "scripts",
+    "config.example.json",
+    "start.cmd",
+    "watchdog.ps1",
+    "README.md",
+    "README.en.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "start": "node src/index.js",
+    "setup": "node scripts/setup.mjs",
+    "selftest": "node src/index.js --selftest",
+    "test": "node test/run.mjs",
+    "install-watchdog": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-watchdog.ps1",
+    "uninstall-watchdog": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall-watchdog.ps1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
