@@ -11,7 +11,7 @@ See the full documentation (Chinese): [README.md](README.md).
 ## Quick start
 
 ```powershell
-git clone https://github.com/wangxin820816/opencode-qq-plugin.git
+git clone https://github.com/wangxin59521/opencode-qq-plugin.git
 cd opencode-qq-plugin
 npm run setup     # interactive: QQ Bot AppID / AppSecret / allowlist
 npm run selftest  # check OpenCode connectivity

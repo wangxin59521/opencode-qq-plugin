@@ -41,7 +41,7 @@
 ### 1. 克隆并配置
 
 ```powershell
-git clone https://github.com/wangxin820816/opencode-qq-plugin.git
+git clone https://github.com/wangxin59521/opencode-qq-plugin.git
 cd opencode-qq-plugin
 npm run setup
 ```
