@@ -438,7 +438,14 @@ export class Bot {
         this.terminal.set(sessionID, Date.now())
         const follow = this.follow(sessionID)
         const text = await this.oc.lastAssistantText(sessionID).catch(() => "")
-        const body = text ? cut(text, this.cfg.notify.maxChars) : "（无文本输出，可用 /log 查看）"
+        // QQBot 开启 HTML 附件时传完整文本，由通道负责截断正文 + 附完整 HTML；
+        // 其他通道（或关闭附件时）才在推送前截断，避免附件里也只剩截断内容。
+        const fullTextForAttachment = this.cfg.channel === "qqbot" && this.cfg.qqbot?.htmlFile !== false
+        const body = text
+          ? fullTextForAttachment
+            ? text
+            : cut(text, this.cfg.notify.maxChars)
+          : "（无文本输出，可用 /log 查看）"
         await this.notify(`${SUCCESS}\n📝 ${title}\n\n${body}${follow}`)
         await this.sendSessionFiles(sessionID, meta)
         return

@@ -139,7 +139,7 @@ npm run uninstall-watchdog
 | 事件 | QQ 消息 |
 |---|---|
 | `session.execution.started` | ▶️ 开始执行 |
-| `session.execution.succeeded` | ✅ 执行完成 + 最后一段回答（截断 `notify.maxChars`） |
+| `session.execution.succeeded` | ✅ 执行完成 + 最后一段回答（QQ 且开启 HTML 附件时全文进附件；其他情况截断 `notify.maxChars`） |
 | `session.execution.failed` | ❌ 执行失败 + 原因 |
 | `session.execution.interrupted` | ⏸️ 已中断 |
 | `session.idle` | 💤 已空闲 |

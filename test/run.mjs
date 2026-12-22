@@ -2,6 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Bot } from "../src/bot.js"
+import { QQBot } from "../src/qqbot.js"
 
 const checks = []
 const check = (name, ok) => checks.push([name, Boolean(ok)])
@@ -266,6 +267,65 @@ function baseCfg(overrides = {}) {
   check("重启后从持久化状态恢复不重发", sent.length === 0)
 
   fs.rmSync(dir, { recursive: true, force: true })
+}
+
+// ---------------------------------------------------------------- long messages
+
+{
+  const sent = []
+  const qq = {
+    async sendPrivate(userId, text) {
+      sent.push(text)
+    },
+  }
+  const longText = "开头\n\n" + "内容".repeat(700) + "\n\nTAIL-MARKER-完整结尾"
+  const oc = {
+    async session(id) {
+      return { id, title: "测试会话", location: { directory: "C:/proj" } }
+    },
+    async messages() {
+      return []
+    },
+    async lastAssistantText() {
+      return longText
+    },
+    async diff() {
+      return []
+    },
+  }
+  const bot = makeBot({
+    oc,
+    qq,
+    cfg: baseCfg({
+      started: false,
+      failed: false,
+      permission: false,
+      files: false,
+    }),
+    fileStatePath: path.join(os.tmpdir(), "ocq-long-unused.json"),
+  })
+  bot.cfg.qqbot = { htmlFile: true, fileThreshold: 1200 }
+  bot.cfg.channel = "qqbot"
+  await bot.onEvent({ type: "session.execution.succeeded", data: { sessionID: "ses_1" } })
+  check("Bot 传给通道的是完整回答（不提前截断）", sent.length === 1 && sent[0].includes("TAIL-MARKER-完整结尾") && sent[0].length > 1200)
+
+  const calls = []
+  const apiQQ = new QQBot({ appId: "x", clientSecret: "y", htmlFile: true, fileThreshold: 100, markdown: false }, () => {})
+  apiQQ.api = async (method, path, body) => {
+    calls.push({ method, path, body })
+    if (path.endsWith("/files")) return { file_info: "FILE_INFO" }
+    return { id: "MSG1" }
+  }
+  const full = "第一行\n\n" + "很长的正文".repeat(300) + "\n\nHTML-TAIL-完整结尾"
+  await apiQQ.sendTo("/v2/users/OPENID/messages", full, undefined, "OPENID")
+  const textCall = calls.find((c) => c.path.endsWith("/messages") && c.body?.msg_type !== 7)
+  const uploadCall = calls.find((c) => c.path.endsWith("/files"))
+  const mediaCall = calls.find((c) => c.body?.msg_type === 7)
+  const html = uploadCall ? Buffer.from(uploadCall.body.file_data, "base64").toString("utf8") : ""
+  const notice = textCall ? textCall.body.markdown?.content || textCall.body.content : ""
+  check("长消息正文提示按 fileThreshold 截断", notice.length < 200 && notice.includes("完整内容见附件"))
+  check("HTML 附件包含完整全文", html.includes("HTML-TAIL-完整结尾") && html.length > full.length)
+  check("HTML 附件走文件上传和媒体消息", uploadCall?.body.file_type === 4 && mediaCall?.body.media?.file_info === "FILE_INFO")
 }
 
 // ---------------------------------------------------------------- report
