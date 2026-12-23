@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 💬 使用讨论 / 配置交流
+    url: https://github.com/wangxin59521/opencode-qq-plugin/discussions
+    about: 遇到安装配置问题、想分享使用经验或真实截图，欢迎来 Discussions。
+  - name: 🔐 安全漏洞报告
+    url: https://github.com/wangxin59521/opencode-qq-plugin/security/advisories/new
+    about: 请勿公开提交安全漏洞，通过 GitHub Security Advisories 私下报告。

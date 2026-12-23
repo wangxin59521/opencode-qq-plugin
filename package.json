@@ -17,10 +17,16 @@
     "opencode",
     "qq",
     "qqbot",
+    "qq-bot",
     "onebot",
+    "napcat",
+    "ai-coding",
+    "coding-agent",
+    "chatops",
     "bridge",
-    "remote",
-    "notification"
+    "remote-control",
+    "notification",
+    "windows"
   ],
   "bin": {
     "opencode-qq-bridge": "./src/index.js"
@@ -34,6 +40,8 @@
     "watchdog.ps1",
     "README.md",
     "README.en.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
     "LICENSE",
     "SECURITY.md"
   ],

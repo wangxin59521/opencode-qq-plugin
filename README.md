@@ -1,12 +1,57 @@
+<div align="center">
+
 # OpenCode QQ 桥接
 
-把本机 **OpenCode** 远程接到 **QQ**：任务开始 / 完成 / 失败 / 需要授权 / 需要回答问题都会实时推到 QQ，也可以直接在手机 QQ 里发送指令、切换会话、回复问题、查看改动和日志。
+**用手机 QQ 远程监控和控制本机 OpenCode**
 
-> 这是一个独立的 QQ 桥接程序（不是 OpenCode 内部插件 API 插件），通过本机 OpenCode HTTP API 和事件流工作，不经过公网隧道，也不暴露你的电脑端口。
+[![GitHub stars](https://img.shields.io/github/stars/wangxin59521/opencode-qq-plugin?style=flat-square&logo=github&label=stars)](https://github.com/wangxin59521/opencode-qq-plugin/stargazers)
+[![GitHub issues](https://img.shields.io/github/issues/wangxin59521/opencode-qq-plugin?style=flat-square&logo=github)](https://github.com/wangxin59521/opencode-qq-plugin/issues)
+[![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A522-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Platform](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](#环境要求)
+[![OpenCode](https://img.shields.io/badge/OpenCode-2.2.5%2B-111827?style=flat-square)](https://opencode.ai/)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square)](CONTRIBUTING.md)
+
+**中文** | [English](README.en.md)
+
+<img src="assets/social-preview.png" alt="OpenCode QQ Bridge: 把本机 OpenCode 接到 QQ，手机远程监控与控制" width="100%" />
+
+</div>
+
+把本机 **OpenCode** 接到 **QQ**：任务开始 / 完成 / 失败 / 授权请求 / Agent 提问都会实时推到 QQ，也可以直接在手机 QQ 里发送指令、切换会话、回复问题、查看改动和接收文件。
+
+> **这是一个独立的 QQ 桥接程序**（不是 OpenCode 内部插件 API 插件），通过本机 OpenCode HTTP API 和事件流工作，只连回环地址和 QQ 官方机器人网关，**不经过公网隧道，也不暴露你的电脑端口**。
 
 ```
 手机 QQ  ⇄  腾讯网关  ⇄  opencode-qq-plugin  ⇄  本机 OpenCode (127.0.0.1:28894)
 ```
+
+> [!TIP]
+> 想快速跑通：跳转到 [快速开始](#快速开始官方-qq-bot推荐)，`git clone` → `npm run setup` → `npm start` 三步即可。
+
+## 界面预览
+
+<p align="center">
+  <img src="assets/demo-preview.png" alt="手机 QQ 里收到 OpenCode 推送并审批权限的示意流程" width="88%" />
+</p>
+
+> 上图为功能示意图（Mockup）。欢迎通过 Issue 提交你的真实使用截图，被采纳后会展示在 README 中。
+
+## 为什么做这个项目
+
+- **不错过阻塞项**：写代码时离开电脑，OpenCode 卡在权限确认或 Agent 提问上，QQ 第一时间提醒你
+- **手机上继续推进**：远程发指令、中断任务、查看回答和改动，不用守在电脑前
+- **文件直接拿**：需要时把生成的文档、图片、工具截图一键发到 QQ
+- **安全可控**：只连本机回环地址 + 腾讯官方 QQ Bot API，不自建公网转发
+- **零依赖易部署**：Node.js 22+ 直接运行；Windows 登录自动启动，桥接退出自动拉起
+
+## 目录
+
+- [功能](#功能) · [通道](#通道) · [环境要求](#环境要求)
+- [快速开始（官方 QQ Bot，推荐）](#快速开始官方-qq-bot推荐)
+- [QQ 指令](#qq-指令) · [自动推送](#自动推送) · [文件回传](#文件回传) · [超长消息](#超长消息)
+- [配置说明](#配置说明) · [运行与开发](#运行与开发) · [排障](#排障)
+- [兼容性与已知限制](#兼容性与已知限制) · [安全说明](#安全说明) · [目录结构](#目录结构) · [贡献](#贡献) · [支持作者](#支持作者)
 
 ---
 
@@ -37,6 +82,17 @@
 ---
 
 ## 快速开始（官方 QQ Bot，推荐）
+
+> **30 秒版**：
+>
+> ```powershell
+> git clone https://github.com/wangxin59521/opencode-qq-plugin.git
+> cd opencode-qq-plugin
+> npm run setup   # 填 AppID / AppSecret
+> npm start       # 或 npm run install-watchdog 常驻
+> ```
+>
+> 详细步骤见下方。
 
 ### 1. 克隆并配置
 
@@ -285,6 +341,27 @@ npm test             # 运行离线单元测试（不需要 QQ / OpenCode）
 | `无法获取 OpenCode 密码` | 手动填 `opencode.password`，或检查 `opencode-cli service get password` |
 | 桌面端重启后失效 | 密码轮换，重启桥接或依赖 watchdog 自动重启即可重新读取 |
 | 桥接悄悄没了 | 运行 `npm run install-watchdog`；查看 `logs\watchdog.log` 和计划任务状态 |
+
+## 兼容性与已知限制
+
+### 已验证环境
+
+| 环境 | 版本 | 状态 |
+|---|---|---|
+| Windows 11 | 10.0.x | ✅ 主要支持与测试平台 |
+| Node.js | 22+ / 24 | ✅ 已验证（零第三方依赖） |
+| OpenCode Desktop | 2.2.5 | ✅ 已验证（服务端口自动探测） |
+| QQ 官方 Bot API | `qqbot` 通道 | ✅ 推荐 |
+| OneBot 11 / NapCat | `onebot` 通道 | ⚠️ 兼容旧环境，上游已停止维护 |
+| Linux / macOS | Node.js 22+ | ⚠️ 可手动配置 `opencode.baseUrl/password` 运行，计划任务脚本仅 Windows |
+
+### 已知限制
+
+- **主动消息配额**：QQ 官方机器人每用户 20 条/分钟、1000 条/天；推送失败请检查是否被频控或在资料卡关闭「允许主动发送」。
+- **附件上限**：QQ 文件上传单文件最大 4MB，超过会在 QQ 里提示而不发送。
+- **不是 OpenCode 官方插件**：本项目是独立进程，依赖本机 OpenCode 的 HTTP API 与事件流；OpenCode 大版本升级后如接口变化需要同步适配。
+- **同一机器人单实例**：同一套 AppID / AppSecret 同时只能跑一个桥接客户端，否则网关连接会互相挤下线。
+- **子代理默认不推送**：避免刷屏，需要时设 `notify.subagents: true`。
 
 ## 安全说明
 
