@@ -1,6 +1,6 @@
 {
   "name": "opencode-qq-plugin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Bridge OpenCode to QQ: receive task notifications on QQ and control local OpenCode sessions remotely.",
   "type": "module",
   "license": "MIT",
