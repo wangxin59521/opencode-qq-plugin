@@ -155,10 +155,11 @@ Subagent notifications are suppressed by default (`notify.subagents: true` to en
 
 Default `notify.files: "request"`: files are sent **only when you explicitly ask** in QQ ("发给我", "send me the file", etc.) after execution. Each new prompt re-evaluates this; negative sentences do not trigger it.
 
-- **Scope**: changed files matching `notify.fileExtensions` (default `.html .pdf .docx .ppt .pptx .png .jpg .jpeg .gif .webp .bmp`) plus tool-generated screenshots (image data URIs or absolute image paths in tool output/metadata; `read` tool images are ignored)
+- **Scope**: changed files matching `notify.fileExtensions` (default `.html .pdf .docx .ppt .pptx .png .jpg .jpeg .gif .webp .bmp`) plus tool-generated screenshots (image data URIs or absolute image paths in tool output/metadata; `read` tool images are ignored; old images merely listed in tool output and modified more than 30 minutes ago are also ignored)
 - **Transport**: images use image messages (QQBot `file_type=1`, OneBot `image` segment); other files use file upload (QQBot `file_type=4`, OneBot `upload_private_file`), with image fallback to file
 - **Deduplication**: mtime+size for files, content hash for images, persisted in `logs/files-state.json` so restarts don't resend
-- **Size limit**: single files over `notify.fileMaxBytes` (default 4MB, QQ upload limit) are reported but not sent
+- **Size limit**: single files over `notify.fileMaxBytes` (default 4MB, QQ upload limit) are reported once per version and not sent
+- **Per-run count limit**: at most `notify.fileMaxCount` files per execution (default 6, `0` = unlimited); overflow files are listed by name and sent on the next successful run
 - Set `notify.files: true` to always send, or `false` to disable
 
 ## Long messages
@@ -221,6 +222,7 @@ See [`config.example.json`](config.example.json) for all defaults.
 | `files` | `"request"` | `"request"` / `true` / `false` |
 | `fileExtensions` | see example | Allowed extensions for file return |
 | `fileMaxBytes` | `4194304` | Max size per returned file |
+| `fileMaxCount` | `6` | Max files sent per run (`0` = unlimited; overflow is retried on the next run) |
 
 ### Environment overrides
 

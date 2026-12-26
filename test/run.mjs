@@ -328,6 +328,80 @@ function baseCfg(overrides = {}) {
   check("HTML 附件走文件上传和媒体消息", uploadCall?.body.file_type === 4 && mediaCall?.body.media?.file_info === "FILE_INFO")
 }
 
+// ---------------------------------------------------------------- file limits
+
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ocq-limits-"))
+  const statePath = path.join(dir, "state.json")
+  for (const name of ["f1.pdf", "f2.pdf", "f3.pdf"]) fs.writeFileSync(path.join(dir, name), Buffer.alloc(50, 120))
+  const oldShot = path.join(dir, "old-screenshot.png")
+  fs.writeFileSync(oldShot, Buffer.alloc(50, 121))
+  const oldTime = new Date(Date.now() - 2 * 60 * 60 * 1000)
+  fs.utimesSync(oldShot, oldTime, oldTime)
+
+  const sent = []
+  const messages = []
+  const qq = {
+    async sendFile(userId, name, buffer, kind) {
+      sent.push({ name, kind })
+    },
+    async sendPrivate(userId, text) {
+      messages.push({ userId, text })
+    },
+  }
+  const oc = {
+    async sessions() {
+      return [{ id: "ses_limit", title: "limit", location: { directory: dir }, time: { updated: 1 } }]
+    },
+    async activeSessions() {
+      return {}
+    },
+    async session(id) {
+      return { id, title: "limit", location: { directory: dir } }
+    },
+    async diff() {
+      return ["f1.pdf", "f2.pdf", "f3.pdf"].map((file) => ({ file, status: "added" }))
+    },
+    async messages() {
+      return [
+        {
+          content: [
+            {
+              type: "tool",
+              name: "shell",
+              state: { content: [{ type: "text", text: `found image ${oldShot}` }], metadata: { listing: [oldShot] } },
+            },
+          ],
+        },
+      ]
+    },
+    async prompt() {
+      return {}
+    },
+  }
+  const bot = makeBot({
+    oc,
+    qq,
+    cfg: baseCfg({ fileMaxCount: 2 }),
+    fileStatePath: statePath,
+  })
+  bot.current = "ses_limit"
+  bot.fileRequests.set("ses_limit", true)
+
+  await bot.sendSessionFiles("ses_limit", { location: { directory: dir } })
+  check("单次回传数量上限生效", sent.length === 2 && sent.every((s) => s.name.endsWith(".pdf")))
+  check("超限文件给出下次发送提示", messages.some((m) => m.text.includes("另有 1 个待下次发送")))
+  check("超过 30 分钟的旧截图不发送", !sent.find((s) => s.name === "old-screenshot.png"))
+
+  sent.length = 0
+  messages.length = 0
+  await bot.sendSessionFiles("ses_limit", { location: { directory: dir } })
+  check("下次执行继续补发剩余文件", sent.length === 1 && sent[0].name === "f3.pdf")
+  check("旧截图在后续执行也不发送", !sent.find((s) => s.name === "old-screenshot.png"))
+
+  fs.rmSync(dir, { recursive: true, force: true })
+}
+
 // ---------------------------------------------------------------- report
 
 let failed = 0

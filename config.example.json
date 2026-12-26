@@ -32,6 +32,7 @@
     "subagents": false,
     "files": "request",
     "fileExtensions": [".html", ".pdf", ".docx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"],
-    "fileMaxBytes": 4194304
+    "fileMaxBytes": 4194304,
+    "fileMaxCount": 6
   }
 }

@@ -255,7 +255,13 @@ export class Bot {
         const stat = fs.statSync(file)
         if (!stat.isFile() || !stat.size) return
         if (stat.size > maxBytes) {
-          tooBig.push({ name: path.basename(file), size: stat.size })
+          // 同一版本只提醒一次，避免每次执行成功都重复提示超限文件
+          const fp = `big:${stat.mtimeMs}:${stat.size}`
+          if (this.fileState.get(file) !== fp) {
+            this.fileState.set(file, fp)
+            saveFileState(this.fileStatePath, this.fileState)
+            tooBig.push({ name: path.basename(file), size: stat.size })
+          }
           return
         }
         candidates.push({
@@ -298,7 +304,7 @@ export class Bot {
     }
 
     // 3) 去重：图片按内容哈希，其他按路径 + mtime/size
-    const fresh = []
+    let fresh = []
     const pending = new Set()
     for (const candidate of candidates) {
       let buffer = candidate.buffer
@@ -321,12 +327,28 @@ export class Bot {
       }
     }
 
+    // 4) 单次限量：一次任务可能产出上百个文件，全部直发会把 QQ 刷爆；
+    //    超出的不发也不记状态，下次执行成功会接着补发。
+    const rawMaxCount = Number(options.fileMaxCount)
+    const maxCount = Number.isFinite(rawMaxCount) && rawMaxCount >= 0 ? rawMaxCount : 6
+    let overflow = []
+    if (maxCount > 0 && fresh.length > maxCount) {
+      overflow = fresh.slice(maxCount)
+      fresh = fresh.slice(0, maxCount)
+    }
+
     if (!fresh.length && !tooBig.length) return
 
     const lines = []
     if (fresh.length) {
       lines.push(
         `📎 生成文件（${fresh.length} 个）：` + fresh.map((file) => `${file.name}（${sizeText(file.size)}）`).join("、"),
+      )
+    }
+    if (overflow.length) {
+      lines.push(
+        `ℹ️ 另有 ${overflow.length} 个待下次发送（单次上限 ${maxCount}）：` +
+          overflow.map((file) => `${file.name}（${sizeText(file.size)}）`).join("、"),
       )
     }
     if (tooBig.length) {
@@ -362,6 +384,16 @@ export class Bot {
       return []
     })
     const shots = []
+    let seq = 0
+    // 只收刚落盘的图片：bash/grep 这类工具可能只是“列出”了一堆老图片路径，
+    // 不加时间限制会把整个图片目录都当成新截图发出去。
+    const isFreshImage = (file) => {
+      try {
+        return Date.now() - fs.statSync(file).mtimeMs <= 30 * 60 * 1000
+      } catch {
+        return false
+      }
+    }
     for (const message of messages) {
       for (const part of message.content || []) {
         if (part.type !== "tool") continue
@@ -371,14 +403,19 @@ export class Bot {
           if (item.type === "file" && typeof item.uri === "string") {
             const match = item.uri.match(/^data:image\/([a-z0-9.+-]+);base64,(.+)$/i)
             if (match) {
-              shots.push({ name: `截图-${stamp()}.${mimeExt(match[1])}`, buffer: Buffer.from(match[2], "base64") })
+              seq += 1
+              shots.push({ name: `截图-${stamp()}-${seq}.${mimeExt(match[1])}`, buffer: Buffer.from(match[2], "base64") })
             }
           } else if (item.type === "text" && item.text) {
-            for (const file of imagePaths(item.text)) shots.push({ path: file })
+            for (const file of imagePaths(item.text)) {
+              if (isFreshImage(file)) shots.push({ path: file })
+            }
           }
         }
         for (const text of collectStrings(part.state?.metadata)) {
-          for (const file of imagePaths(text)) shots.push({ path: file })
+          for (const file of imagePaths(text)) {
+            if (isFreshImage(file)) shots.push({ path: file })
+          }
         }
       }
     }

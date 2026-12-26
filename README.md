@@ -213,10 +213,11 @@ npm run uninstall-watchdog
 
 - **发送范围**：会话改动中命中 `notify.fileExtensions` 白名单的文件，以及工具产出的截图
   - 默认白名单：`.html .pdf .docx .ppt .pptx .png .jpg .jpeg .gif .webp .bmp`
-  - 截图来源：工具输出里的图片 data URI，或文本 / metadata 里的图片绝对路径（临时目录也可以）；`read` 工具只读不产出，不算
+  - 截图来源：工具输出里的图片 data URI，或文本 / metadata 里的图片绝对路径（临时目录也可以）；`read` 工具只读不产出，不算；工具输出里只是被「列出」的、落盘超过 30 分钟的旧图片也不算
 - **发送方式**：图片走图片消息（QQBot `file_type=1`，OneBot `image` 段），其他走文件上传（QQBot `file_type=4`，OneBot `upload_private_file`）；图片上传失败会自动退回文件方式
 - **去重**：文档按 `mtime+size`、图片按内容哈希去重，状态保存在 `logs/files-state.json`，桥接重启不会重发
-- **大小限制**：单文件超过 `notify.fileMaxBytes`（默认 4MB，QQ 上传上限）只提示不发送
+- **大小限制**：单文件超过 `notify.fileMaxBytes`（默认 4MB，QQ 上传上限）只提示不发送（同一版本只提示一次）
+- **单次数量限制**：单次执行最多发 `notify.fileMaxCount`（默认 6，设 0 不限）个，超出的只列文件名，下次执行成功会接着补发
 - `notify.files: true` 每次执行后都发；`false` 彻底关闭
 
 > 文件消息占用 QQ 主动消息配额（每用户 20 条/分钟、1000 条/天）。
@@ -286,6 +287,7 @@ npm run uninstall-watchdog
 | `files` | `"request"` | 文件回传：`"request"` 索要才发 / `true` 每次都发 / `false` 关闭 |
 | `fileExtensions` | 见示例 | 允许回传的文件扩展名（小写，含点） |
 | `fileMaxBytes` | `4194304` | 单文件大小上限（默认 4MB） |
+| `fileMaxCount` | `6` | 单次执行最多回传几个文件（`0` 表示不限，超出的下次执行补发） |
 
 ### 环境变量
 

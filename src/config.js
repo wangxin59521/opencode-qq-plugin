@@ -40,6 +40,7 @@ const DEFAULTS = {
     files: "request",
     fileExtensions: [".html", ".pdf", ".docx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"],
     fileMaxBytes: 4 * 1024 * 1024,
+    fileMaxCount: 6,
   },
 }
 
