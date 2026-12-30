@@ -40,7 +40,7 @@ Mobile QQ  ⇄  Tencent QQ Bot gateway  ⇄  opencode-qq-plugin  ⇄  local Open
 - **Live notifications**: execution started / succeeded / failed / interrupted / idle / tool failed
 - **Blocking prompts in QQ**: permission requests and agent forms, reply directly with `/ok`, `/no`, answers, etc.
 - **Auto-follow active session**: every notification switches the bound session and tells you "reply directly here", so replies do not land in the wrong session. Unbound plain text auto-binds to the running (or most recently updated) session.
-- **Remote commands**: `/list`, `/use`, `/status`, `/say`, `/stop`, `/diff`, `/log`, `/new`, `/usage`, `/ping`, `/pending`, `/form`, `/cancel`
+- **Remote commands**: `/list`, `/use`, `/status`, `/say`, `/stop`, `/diff`, `/send`, `/log`, `/new`, `/usage`, `/ping`, `/pending`, `/form`, `/cancel`
 - **File & screenshot return**: only when you explicitly ask ("send it to me"); supports generated documents/images and tool screenshots, with content-hash deduplication and persistent state across restarts
 - **Long messages**: replies over `qqbot.fileThreshold` are truncated in chat plus a complete styled HTML attachment (Markdown rendered, expandable raw source, copy-all button)
 - **Private by default**: loopback-only access to OpenCode, allowlists for openids/QQ users, secrets never in git
@@ -124,6 +124,7 @@ npm run uninstall-watchdog   # remove the task
 | `/form` | Re-send the current pending form question |
 | `/cancel` | Cancel the current form |
 | `/diff` | Show changed files of the bound session |
+| `/send [keyword\|extension]` | Immediately send generated files from the bound session, e.g. `/send demo`, `/send html`, `/send` |
 | `/log [n]` | Show the last n messages |
 | `/new [directory]` | Create and bind a new session |
 | `/usage` | Show usage limits |
@@ -155,7 +156,10 @@ Subagent notifications are suppressed by default (`notify.subagents: true` to en
 
 Default `notify.files: "request"`: files are sent **only when you explicitly ask** in QQ ("发给我", "send me the file", etc.) after execution. Each new prompt re-evaluates this; negative sentences do not trigger it.
 
-- **Scope**: changed files matching `notify.fileExtensions` (default `.html .pdf .docx .ppt .pptx .png .jpg .jpeg .gif .webp .bmp`) plus tool-generated screenshots (image data URIs or absolute image paths in tool output/metadata; `read` tool images are ignored; old images merely listed in tool output and modified more than 30 minutes ago are also ignored)
+- **Ask after a task has finished**: sending "把 demo 文件发给我" / "文件通过 QQ 发给我" is handled locally and **never forwarded to the OpenCode model**; it matches by filename keyword and/or extension, lists available files when nothing matches, and allows resending files already sent before
+- **Manual command**: `/send demo`, `/send html`, or `/send` at any time
+- **Scope**: changed files in session `diff` matching `notify.fileExtensions`, files written by recent `write` / `edit` tools (**works in non-git directories too**), plus tool-generated screenshots (image data URIs or absolute image paths in tool output/metadata; `read` tool images are ignored; old images merely listed in tool output and modified more than 30 minutes ago are also ignored)
+  - Default extensions: `.html .pdf .docx .ppt .pptx .png .jpg .jpeg .gif .webp .bmp`
 - **Transport**: images use image messages (QQBot `file_type=1`, OneBot `image` segment); other files use file upload (QQBot `file_type=4`, OneBot `upload_private_file`), with image fallback to file
 - **Deduplication**: mtime+size for files, content hash for images, persisted in `logs/files-state.json` so restarts don't resend
 - **Size limit**: single files over `notify.fileMaxBytes` (default 4MB, QQ upload limit) are reported once per version and not sent

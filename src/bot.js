@@ -32,7 +32,7 @@ function cut(text, size) {
 const IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"])
 
 const FILE_REQUEST =
-  /(发给|发送给|传给|发到|发我|给我发|发过来|发一下|(截图|图片|照片|文件|附件)[^。！？\n]{0,8}给我|send (me|it|them|the file|files))/i
+  /(发给|发送给|传给|发到|发我|发给我|给我发|发过来|发一下|(截图|图片|照片|文件|附件)[^。！？\n]{0,8}给我|send (me|it|them|the file|files))/i
 const FILE_DENY = /(不要|不用|不必|别|无需|don't|do not)\s*[^。！？\n]{0,6}(发|传|send)/i
 
 /** 用户在消息里明确要求把文件/截图发过去了吗。 */
@@ -40,6 +40,54 @@ function wantsFiles(text) {
   const value = String(text ?? "")
   if (FILE_DENY.test(value)) return false
   return FILE_REQUEST.test(value)
+}
+
+/**
+ * 判断这是一条“纯粹要文件”的消息，而不是给 Agent 的任务指令：
+ * - 「把 demo 文件发给我」「文件通过 QQ 发给我」→ true（本地直接发文件）
+ * - 「帮我修复登录页，完成后把截图发给我」→ false（发给 OpenCode，完成后自动回传）
+ */
+function looksLikeFileRequest(text) {
+  const value = String(text ?? "").trim()
+  if (!value || !wantsFiles(value)) return false
+  const withoutPastGenerated = value.replace(/刚才生成的?|刚刚生成的?|刚生成的?/g, "")
+  if (
+    /(帮我|请帮|麻烦|修复|修改|实现|编写|写一个|新建|创建|运行|启动|开发|设计|继续|完成|检查|分析|优化|重构|排查|调试|添加|增加|删除|安装|生成|做一|改一下|处理|重跑|执行)/.test(
+      withoutPastGenerated,
+    )
+  ) {
+    return false
+  }
+  return true
+}
+
+/** 从文件索要消息里提取扩展名过滤和文件名关键词。 */
+function fileRequestFilters(text, extensions) {
+  const lower = String(text ?? "").toLowerCase()
+  const extFilter = new Set()
+  for (const ext of extensions) {
+    const bare = ext.replace(/^\./, "").toLowerCase()
+    if (bare && new RegExp(`(^|[^a-z0-9])${bare}([^a-z0-9]|$)`).test(lower)) extFilter.add(ext.toLowerCase())
+  }
+  if (/截图|截屏|图片|照片|screenshot|image|photo/.test(lower)) {
+    for (const ext of IMAGE_EXT) if (extensions.has(ext)) extFilter.add(ext)
+  }
+  const cleaned = lower
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(
+      /(请帮我|麻烦|帮我|请|把|将|那个|这个|刚才|刚刚|生成的?|做好的?|完成的?|文件|附件|文档|截图|截屏|图片|照片|通过|发送给|发送|发给|发到|发我|发给我吧|发给我|发一下|发过来|传给我|传给|给我|一下|吧|吗|呢|了|的|用|从|到|可以|能不能|能否|我|你|qq|send|me|the|file|files|it|them|via|to|please|can|you|my|this|that|just|generated)/gi,
+      " ",
+    )
+    .replace(/[\p{P}\p{S}]+/gu, " ")
+  const bareExts = new Set([...extensions].map((ext) => ext.replace(/^\./, "").toLowerCase()))
+  const tokens = [
+    ...new Set(
+      (cleaned.match(/[a-z0-9][a-z0-9._-]+|[\u4e00-\u9fff]{2,}/g) || [])
+        .map((token) => token.replace(/^[._-]+|[._-]+$/g, ""))
+        .filter((token) => token && !bareExts.has(token)),
+    ),
+  ]
+  return { extFilter, tokens }
 }
 
 function sizeText(bytes) {
@@ -239,42 +287,70 @@ export class Bot {
 
   // ----------------------------------------------------------------- files
 
-  /** 执行成功后，把 diff 里的白名单文件、以及工具产出的截图发到 QQ。 */
-  async sendSessionFiles(sessionID, meta) {
+  maxFileCount(options) {
+    const raw = Number(options.fileMaxCount)
+    return Number.isFinite(raw) && raw >= 0 ? raw : 6
+  }
+
+  /** 从 assistant 的工具调用里收集 write/edit 过的文件路径（diff 在非 git 目录里为空时很有用）。 */
+  async toolFilePaths(sessionID, directory, { limit = 80, currentTurnOnly = false } = {}) {
+    const messages = await this.oc.messages(sessionID, { limit: Math.min(limit, 200), order: "desc" }).catch((error) => {
+      this.log("warn", "读取会话消息失败: " + error.message)
+      return []
+    })
+    const files = []
+    for (const message of messages) {
+      if (currentTurnOnly && message.type === "user") break
+      for (const part of message.content || []) {
+        if (part.type !== "tool") continue
+        const name = part.name || part.tool || ""
+        if (!["write", "edit", "create", "write_file"].includes(name)) continue
+        const input = part.state?.input || {}
+        const rawList = Array.isArray(input.files) ? input.files : [input.path || input.filePath || input.file_path || input.file]
+        for (const raw of rawList) {
+          if (typeof raw !== "string" || !raw.trim()) continue
+          const absolute = path.isAbsolute(raw) ? raw : path.resolve(directory, raw)
+          files.push(path.normalize(absolute))
+        }
+      }
+    }
+    return files
+  }
+
+  /** 收集会话可发送的文件候选：会话 diff、最近 write/edit 产出的文件、工具截图。 */
+  async collectFileCandidates(sessionID, meta, { explicit = false } = {}) {
     const options = this.cfg.notify
-    if (!options.files) return
-    if (options.files === "request" && !this.fileRequests.get(sessionID)) return
     const extensions = new Set((options.fileExtensions || []).map((ext) => String(ext).toLowerCase()))
     const directory = meta?.location?.directory || ""
     const maxBytes = Number(options.fileMaxBytes) || 4 * 1024 * 1024
     const candidates = []
     const tooBig = []
+    const seenPaths = new Set()
 
     const addPath = (file, forceImage) => {
       try {
-        const stat = fs.statSync(file)
+        const absolute = path.resolve(file)
+        if (seenPaths.has(absolute)) return
+        seenPaths.add(absolute)
+        const stat = fs.statSync(absolute)
         if (!stat.isFile() || !stat.size) return
+        const fingerprint = `${stat.mtimeMs}:${stat.size}`
         if (stat.size > maxBytes) {
-          // 同一版本只提醒一次，避免每次执行成功都重复提示超限文件
-          const fp = `big:${stat.mtimeMs}:${stat.size}`
-          if (this.fileState.get(file) !== fp) {
-            this.fileState.set(file, fp)
-            saveFileState(this.fileStatePath, this.fileState)
-            tooBig.push({ name: path.basename(file), size: stat.size })
-          }
+          tooBig.push({ path: absolute, name: path.basename(absolute), size: stat.size, fingerprint })
           return
         }
         candidates.push({
-          path: file,
-          name: path.basename(file),
+          path: absolute,
+          name: path.basename(absolute),
           size: stat.size,
-          fingerprint: `${stat.mtimeMs}:${stat.size}`,
-          image: forceImage ?? IMAGE_EXT.has(path.extname(file).toLowerCase()),
+          fingerprint,
+          mtimeMs: stat.mtimeMs,
+          image: forceImage ?? IMAGE_EXT.has(path.extname(absolute).toLowerCase()),
         })
       } catch {}
     }
 
-    // 1) 会话改动：按扩展名白名单
+    // 1) 会话改动：按扩展名白名单（非 git 目录可能为空）
     if (extensions.size) {
       const changes = await this.oc.diff(sessionID).catch((error) => {
         this.log("warn", "读取会话改动失败: " + error.message)
@@ -290,7 +366,17 @@ export class Bot {
       }
     }
 
-    // 2) 工具输出里的图片：截图、浏览器截图，data URI 和落盘路径都收
+    // 2) write/edit 工具产出的文件
+    const toolFiles = await this.toolFilePaths(sessionID, directory, {
+      limit: explicit ? 200 : 80,
+      currentTurnOnly: !explicit,
+    })
+    for (const file of toolFiles) {
+      if (!extensions.has(path.extname(file).toLowerCase())) continue
+      addPath(file)
+    }
+
+    // 3) 工具输出里的图片：截图、浏览器截图，data URI 和落盘路径都收
     for (const shot of await this.toolImages(sessionID)) {
       if (!shot.buffer) {
         addPath(shot.path, true)
@@ -300,10 +386,90 @@ export class Bot {
         tooBig.push({ name: shot.name, size: shot.buffer.length })
         continue
       }
-      candidates.push({ name: shot.name, size: shot.buffer.length, image: true, buffer: shot.buffer })
+      candidates.push({
+        name: shot.name,
+        size: shot.buffer.length,
+        image: true,
+        buffer: shot.buffer,
+        mtimeMs: Date.now(),
+      })
     }
 
-    // 3) 去重：图片按内容哈希，其他按路径 + mtime/size
+    return { candidates, tooBig, maxBytes, extensions }
+  }
+
+  /** 发送文件消息和文件本体；返回成功发送的文件数。 */
+  async deliverFiles(fresh, { overflow = [], tooBig = [], maxBytes, maxCount, header = "生成文件", overflowNote = "待下次发送" } = {}) {
+    if (!fresh.length && !tooBig.length) return 0
+
+    const lines = []
+    if (fresh.length) {
+      lines.push(
+        `📎 ${header}（${fresh.length} 个）：` + fresh.map((file) => `${file.name}（${sizeText(file.size)}）`).join("、"),
+      )
+    }
+    if (overflow.length) {
+      lines.push(
+        `ℹ️ 另有 ${overflow.length} 个${overflowNote}（单次上限 ${maxCount}）：` +
+          overflow.map((file) => `${file.name}（${sizeText(file.size)}）`).join("、"),
+      )
+    }
+    if (tooBig.length) {
+      const names = [...new Set(tooBig.map((file) => file.name))]
+      lines.push(`⚠️ 超过 ${sizeText(maxBytes)} 未发送：` + names.join("、"))
+    }
+    await this.notify(lines.join("\n"))
+
+    let sentCount = 0
+    for (const file of fresh) {
+      let sent = false
+      let lastError = null
+      for (const userId of this.cfg.allowTargets || []) {
+        try {
+          await this.qq.sendFile(userId, file.name, file.buffer, file.image ? "image" : "file")
+          sent = true
+        } catch (error) {
+          lastError = error
+          this.log("warn", `发送文件失败 ${file.name}: ${error.message}`)
+        }
+      }
+      if (sent) {
+        sentCount += 1
+        if (file.stateKey) {
+          this.fileState.set(file.stateKey, file.stateValue)
+          saveFileState(this.fileStatePath, this.fileState)
+        }
+      } else if (lastError) {
+        await this.notify(`⚠️ 文件发送失败：${file.name}（${cut(lastError.message, 200)}）`)
+      }
+    }
+    return sentCount
+  }
+
+  /** 执行成功后，把 diff / 工具产出的白名单文件、以及工具产出的截图发到 QQ（按指纹去重）。 */
+  async sendSessionFiles(sessionID, meta) {
+    const options = this.cfg.notify
+    if (!options.files) return
+    if (options.files === "request" && !this.fileRequests.get(sessionID)) return
+
+    const { candidates, tooBig: rawTooBig, maxBytes } = await this.collectFileCandidates(sessionID, meta, { explicit: false })
+
+    // 同一版本超限文件只提醒一次，避免每次执行成功都重复提示
+    const tooBig = []
+    for (const item of rawTooBig) {
+      if (!item.path) {
+        tooBig.push(item)
+        continue
+      }
+      const fp = `big:${item.fingerprint}`
+      if (this.fileState.get(item.path) !== fp) {
+        this.fileState.set(item.path, fp)
+        saveFileState(this.fileStatePath, this.fileState)
+        tooBig.push(item)
+      }
+    }
+
+    // 去重：图片按内容哈希，其他按路径 + mtime/size
     let fresh = []
     const pending = new Set()
     for (const candidate of candidates) {
@@ -327,54 +493,113 @@ export class Bot {
       }
     }
 
-    // 4) 单次限量：一次任务可能产出上百个文件，全部直发会把 QQ 刷爆；
-    //    超出的不发也不记状态，下次执行成功会接着补发。
-    const rawMaxCount = Number(options.fileMaxCount)
-    const maxCount = Number.isFinite(rawMaxCount) && rawMaxCount >= 0 ? rawMaxCount : 6
+    // 单次限量：一次任务可能产出上百个文件，全部直发会把 QQ 刷爆；
+    // 超出的不发也不记状态，下次执行成功会接着补发。
+    const maxCount = this.maxFileCount(options)
     let overflow = []
     if (maxCount > 0 && fresh.length > maxCount) {
       overflow = fresh.slice(maxCount)
       fresh = fresh.slice(0, maxCount)
     }
 
-    if (!fresh.length && !tooBig.length) return
+    await this.deliverFiles(fresh, {
+      overflow,
+      tooBig,
+      maxBytes,
+      maxCount,
+      header: "生成文件",
+      overflowNote: "待下次发送",
+    })
+  }
 
-    const lines = []
-    if (fresh.length) {
-      lines.push(
-        `📎 生成文件（${fresh.length} 个）：` + fresh.map((file) => `${file.name}（${sizeText(file.size)}）`).join("、"),
-      )
-    }
-    if (overflow.length) {
-      lines.push(
-        `ℹ️ 另有 ${overflow.length} 个待下次发送（单次上限 ${maxCount}）：` +
-          overflow.map((file) => `${file.name}（${sizeText(file.size)}）`).join("、"),
-      )
-    }
-    if (tooBig.length) {
-      lines.push(`⚠️ 超过 ${sizeText(maxBytes)} 未发送：` + tooBig.map((file) => file.name).join("、"))
-    }
-    await this.notify(lines.join("\n"))
+  /**
+   * 用户直接索要文件（自然语言「把 demo 文件发给我」或 /send）：
+   * 在本地匹配并立即发送，不经 OpenCode 模型；明确索要允许重发已发送过的文件。
+   */
+  async sendRequestedFiles(text = "") {
+    const options = this.cfg.notify
+    if (!options.files) return "文件回传已关闭（notify.files=false）"
 
-    for (const file of fresh) {
-      let sent = false
-      let lastError = null
-      for (const userId of this.cfg.allowTargets || []) {
+    if (!this.current || !(await this.meta(this.current))) {
+      const picked = await this.defaultSession()
+      if (!picked) return "还没有会话，先 /new 新建会话或 /list 看看"
+      this.current = picked.id
+    }
+    const sessionID = this.current
+    const meta = await this.meta(sessionID)
+    const { candidates: all, tooBig, maxBytes, extensions } = await this.collectFileCandidates(sessionID, meta, {
+      explicit: true,
+    })
+
+    if (!all.length) {
+      const names = [...new Set(tooBig.map((file) => file.name))]
+      if (names.length) return `当前会话只有超过 ${sizeText(maxBytes)} 的文件未发送：${names.join("、")}`
+      const supported = [...extensions].join(" ")
+      return `当前会话没有找到可发送的文件${supported ? `（支持类型：${supported}）` : ""}`
+    }
+
+    const { extFilter, tokens } = fileRequestFilters(text, extensions)
+    let pool = extFilter.size
+      ? all.filter((candidate) => extFilter.has(path.extname(candidate.path || candidate.name).toLowerCase()))
+      : all.slice()
+
+    if (!pool.length) {
+      const names = [...new Set(all.slice().sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0)).map((file) => file.name))].slice(0, 10)
+      return `当前会话没有匹配该类型的文件。\n当前会话可发送的文件：\n` + names.map((name) => `- ${name}`).join("\n")
+    }
+
+    if (tokens.length) {
+      const matched = pool.filter((candidate) => {
+        const haystack = (candidate.path || candidate.name).toLowerCase()
+        return tokens.some((token) => haystack.includes(token) || candidate.name.toLowerCase().includes(token))
+      })
+      if (!matched.length) {
+        const names = [...new Set(all.slice().sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0)).map((file) => file.name))].slice(0, 10)
+        return `没有找到匹配「${tokens.join(" ")}」的文件。\n当前会话可发送的文件：\n` + names.map((name) => `- ${name}`).join("\n")
+      }
+      pool = matched
+    }
+
+    pool.sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0))
+
+    const fresh = []
+    const seenImages = new Set()
+    for (const candidate of pool) {
+      let buffer = candidate.buffer
+      if (!buffer) {
         try {
-          await this.qq.sendFile(userId, file.name, file.buffer, file.image ? "image" : "file")
-          sent = true
-        } catch (error) {
-          lastError = error
-          this.log("warn", `发送文件失败 ${file.name}: ${error.message}`)
+          buffer = fs.readFileSync(candidate.path)
+        } catch {
+          continue
         }
       }
-      if (sent) {
-        this.fileState.set(file.stateKey, file.stateValue)
-        saveFileState(this.fileStatePath, this.fileState)
-      } else if (lastError) {
-        await this.notify(`⚠️ 文件发送失败：${file.name}（${cut(lastError.message, 200)}）`)
+      if (candidate.image) {
+        const key = "img:" + createHash("sha1").update(buffer).digest("hex")
+        if (seenImages.has(key)) continue
+        seenImages.add(key)
+        fresh.push({ ...candidate, buffer, stateKey: key, stateValue: "sent" })
+      } else {
+        fresh.push({ ...candidate, buffer, stateKey: candidate.path, stateValue: candidate.fingerprint })
       }
     }
+    if (!fresh.length) return "没有找到可读取的文件"
+
+    const maxCount = this.maxFileCount(options)
+    let overflow = []
+    if (maxCount > 0 && fresh.length > maxCount) {
+      overflow = fresh.slice(maxCount)
+      fresh = fresh.slice(0, maxCount)
+    }
+
+    await this.deliverFiles(fresh, {
+      overflow,
+      tooBig,
+      maxBytes,
+      maxCount,
+      header: "发送文件",
+      overflowNote: "可继续发消息获取",
+    })
+    return ""
   }
 
   /** 最近几条 assistant 消息里工具产出的图片（read 只读不产出，跳过）。 */
@@ -715,6 +940,8 @@ export class Bot {
         reply = await this.command(text, event)
       } else if (this.form) {
         reply = await this.answerForm(text)
+      } else if (looksLikeFileRequest(text)) {
+        reply = await this.sendRequestedFiles(text)
       } else if (this.cfg.plainTextAsPrompt) {
         reply = await this.say(text)
       } else {
@@ -770,6 +997,8 @@ export class Bot {
         return this.cancelForm()
       case "diff":
         return this.diff()
+      case "send":
+        return this.sendRequestedFiles(args)
       case "log":
         return this.showLog(args)
       case "new":
@@ -798,6 +1027,7 @@ export class Bot {
       "/form            重发当前问题",
       "/cancel          取消当前问题",
       "/diff            查看当前会话改动",
+      "/send [关键词|后缀] 直接发送当前会话生成的文件（也可直接说「把文件发给我」）",
       "/log [n]         最近 n 条消息",
       "/new [目录]       新建会话",
       "/usage           额度用量",

@@ -402,6 +402,147 @@ function baseCfg(overrides = {}) {
   fs.rmSync(dir, { recursive: true, force: true })
 }
 
+// ---------------------------------------------------------------- local file requests
+
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ocq-file-req-"))
+  fs.mkdirSync(path.join(dir, "DEMO设计"), { recursive: true })
+  const demo = path.join(dir, "DEMO设计", "HRDemo.html")
+  const pdf = path.join(dir, "notes.pdf")
+  fs.writeFileSync(demo, "<html>demo</html>")
+  fs.writeFileSync(pdf, "%PDF-1.4")
+
+  const prompts = []
+  const sentFiles = []
+  const messages = []
+  const session = { id: "ses_req", title: "测试会话", location: { directory: dir }, time: { updated: 1 } }
+  let toolMessages = [
+    {
+      type: "assistant",
+      content: [
+        { type: "tool", name: "write", state: { input: { path: "DEMO设计/HRDemo.html", content: "..." }, content: [] } },
+        { type: "tool", name: "write", state: { input: { path: "notes.pdf", content: "..." }, content: [] } },
+      ],
+    },
+  ]
+  const oc = {
+    async sessions() {
+      return [session]
+    },
+    async activeSessions() {
+      return {}
+    },
+    async session(id) {
+      return id === session.id ? session : null
+    },
+    async messages() {
+      return toolMessages
+    },
+    async lastAssistantText() {
+      return "done"
+    },
+    async diff() {
+      return []
+    },
+    async prompt(sessionID, text) {
+      prompts.push({ sessionID, text })
+      return {}
+    },
+    async formList() {
+      return []
+    },
+    async formGet() {
+      return {}
+    },
+  }
+  const qq = {
+    async sendFile(userId, name, buffer, kind) {
+      sentFiles.push({ userId, name, kind, size: buffer.length })
+    },
+    async sendPrivate(userId, text) {
+      messages.push(text)
+    },
+    async reply() {},
+  }
+  const cfg = baseCfg()
+  cfg.plainTextAsPrompt = true
+  cfg.qqbot = { htmlFile: true, fileThreshold: 1200 }
+  const bot = makeBot({ oc, qq, cfg, fileStatePath: path.join(dir, "state.json") })
+  bot.current = session.id
+
+  const sendEvent = async (text) => {
+    let reply = ""
+    await bot.onMessage({
+      messageType: "private",
+      userId: "OPENID",
+      text,
+      reply: async (value) => {
+        reply = value
+      },
+    })
+    return reply
+  }
+  const reset = () => {
+    prompts.length = 0
+    sentFiles.length = 0
+    messages.length = 0
+  }
+
+  reset()
+  let reply = await sendEvent("把 demo 文件发给我吧")
+  check("索要文件不转发给 OpenCode", prompts.length === 0)
+  check("按关键词匹配并发送 demo 文件", sentFiles.length === 1 && sentFiles[0].name === "HRDemo.html")
+  check("发送清单消息", messages.some((text) => text.includes("发送文件") && text.includes("HRDemo.html")))
+  check("索要成功无需额外回复", reply === "")
+
+  reset()
+  await sendEvent("把 demo 文件发给我吧")
+  check("明确索要可重发已发送文件", sentFiles.length === 1 && sentFiles[0].name === "HRDemo.html")
+
+  reset()
+  await sendEvent("文件通过 QQ 发给我")
+  check("文件通过QQ发给我 本地直接发送", prompts.length === 0 && sentFiles.some((f) => f.name === "HRDemo.html"))
+
+  reset()
+  await sendEvent("把 pdf 发给我")
+  check("按扩展名过滤只发 pdf", prompts.length === 0 && sentFiles.length === 1 && sentFiles[0].name === "notes.pdf")
+
+  reset()
+  reply = await sendEvent("把不存在的文件发给我")
+  check("匹配不到不调用 OpenCode", prompts.length === 0 && sentFiles.length === 0)
+  check("匹配不到列出可发送文件", reply.includes("没有找到匹配") && reply.includes("HRDemo.html"))
+
+  reset()
+  await sendEvent("帮我修复登录页，完成后把截图发给我")
+  check("任务指令中的发给我仍发给 OpenCode", prompts.length === 1 && prompts[0].text.includes("修复登录页"))
+  check("任务指令不立即发文件", sentFiles.length === 0)
+  check("任务指令标记待回传文件", bot.fileRequests.get(session.id) === true)
+
+  reset()
+  toolMessages = [
+    {
+      type: "assistant",
+      content: [
+        {
+          type: "tool",
+          name: "write",
+          state: { input: { path: path.join(dir, "DEMO设计", "HRDemo.html"), content: "..." }, content: [] },
+        },
+      ],
+    },
+  ]
+  bot.fileState = new Map()
+  await bot.onEvent({ type: "session.execution.succeeded", data: { sessionID: session.id } })
+  check("非 git 目录从 write 工具发现文件", sentFiles.some((f) => f.name === "HRDemo.html"))
+  check("自动回传后记录文件状态", bot.fileState.has(demo))
+
+  reset()
+  reply = await bot.command("/send demo", {})
+  check("/send 指令直接发送匹配文件", prompts.length === 0 && sentFiles.length === 1 && sentFiles[0].name === "HRDemo.html" && reply === "")
+
+  fs.rmSync(dir, { recursive: true, force: true })
+}
+
 // ---------------------------------------------------------------- report
 
 let failed = 0

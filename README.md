@@ -178,6 +178,7 @@ npm run uninstall-watchdog
 | `/form` | 重发当前待回答的问题 |
 | `/cancel` | 取消当前待回答的问题 |
 | `/diff` | 当前会话改动文件 |
+| `/send [关键词\|扩展名]` | 立即发送当前会话生成的文件；例如 `/send demo`、`/send html`、`/send` |
 | `/log [n]` | 最近 n 条消息 |
 | `/new [目录]` | 新建并绑定会话 |
 | `/usage` | 额度用量 |
@@ -211,7 +212,9 @@ npm run uninstall-watchdog
 
 默认 `notify.files: "request"`：**只有你在 QQ 里明确说「发给 / 发给我 / 发过来 / 截图发给我」这类话时**，执行完成后才会把文件发回 QQ。每条新指令重新判定；否定句（「不要发给我」）不触发。
 
-- **发送范围**：会话改动中命中 `notify.fileExtensions` 白名单的文件，以及工具产出的截图
+- **任务完成后单独索要**：直接发「把 demo 文件发给我」「文件通过 QQ 发给我」时，桥接会在本地直接匹配并发送文件，**不会转发给 OpenCode 模型**（支持按文件名关键词和扩展名过滤；匹配不到会列出当前可发送文件；明确索要允许重发已发送过的文件）
+- **手动指令**：随时可用 `/send demo`、`/send html` 或 `/send`
+- **发送范围**：会话 `diff` 中命中 `notify.fileExtensions` 白名单的文件、最近 `write` / `edit` 工具产出的文件（**非 git 目录也能找到**），以及工具产出的截图
   - 默认白名单：`.html .pdf .docx .ppt .pptx .png .jpg .jpeg .gif .webp .bmp`
   - 截图来源：工具输出里的图片 data URI，或文本 / metadata 里的图片绝对路径（临时目录也可以）；`read` 工具只读不产出，不算；工具输出里只是被「列出」的、落盘超过 30 分钟的旧图片也不算
 - **发送方式**：图片走图片消息（QQBot `file_type=1`，OneBot `image` 段），其他走文件上传（QQBot `file_type=4`，OneBot `upload_private_file`）；图片上传失败会自动退回文件方式
